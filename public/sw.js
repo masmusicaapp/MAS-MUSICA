@@ -2,13 +2,13 @@
    ⚠️ IMPORTANTE: al hacer un bump de versión (?v=XX en index.html),
    actualizar TAMBIÉN las líneas de styles.css y app.js acá abajo.
    Si no, el service worker sirve versiones viejas en modo offline. */
-const CACHE = 'mas-musica-v133';
+const CACHE = 'mas-musica-v134';
 
 const ESTATICOS = [
   './',
   './index.html',
   './terminos.html',
-  './styles.css?v=133',
+  './styles.css?v=134',
   './app.js?v=132',
   './manifest.webmanifest',
   './assets/logo_musica.png',
