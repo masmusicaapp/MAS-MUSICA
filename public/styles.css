@@ -5918,3 +5918,10 @@ h1 svg, h2 svg, h3 svg, .sub svg, .tag svg, .badge svg, .stat span svg { vertica
 .cr-step{font-size:11px;text-align:center}
 .cr-step::before{height:5px;margin-bottom:8px;border-radius:999px}
 @media (max-width: 700px){.home-title{font-size:1.8rem}.home-sub{font-size:.88rem;gap:6px}.rooms-toolbar{align-items:flex-start}.rooms-toolbar-right{width:100%}.rooms-toolbar-right .btn{flex:1}}
+/* fix alineacion calendario */
+.cal-grid{align-items:stretch}
+.cal-h{display:flex;align-items:center;justify-content:center;text-align:center}
+.cal-day{display:flex;align-items:center;justify-content:center;line-height:1;min-height:44px;padding:0}
+.cal-day .dot{line-height:1}
+#step-1 .cal-day{display:flex;align-items:center;justify-content:center}
+#step-1 .cal-h{display:flex;align-items:flex-end;justify-content:center}
