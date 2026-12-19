@@ -722,6 +722,10 @@ function renderRooms() {
   let rooms = salasPublicas();
   renderSalasStrip();
   pintarBotonFav();
+  const ctx = document.getElementById('step2-context');
+  if (ctx) ctx.textContent = sel.date ? ('Fecha elegida: ' + fmtDate(sel.date) + '. Tocá una sala para ver horarios.') : 'Elegí una sala para ver los horarios disponibles.';
+  const ctx2 = document.getElementById('rooms-toolbar-context');
+  if (ctx2) ctx2.textContent = sel.date ? ('Salas disponibles para ' + fmtDate(sel.date)) : 'Salas disponibles para la fecha elegida';
   if (!rooms.length) {
     grid.innerHTML = '<p class="muted">Todavía no hay salas publicadas. Mirá las que están en revisión en el panel de administración.</p>';
     return;
@@ -740,7 +744,7 @@ function renderRooms() {
     const equ = r.equipos || {};
     const equip = Object.values(equ).filter(Boolean).length;
     return `
-    <article class="room-card" data-room="${r.id}">
+    <article class="room-card" data-room="${r.id}" role="button" tabindex="0" aria-label="Elegir ${esc(r.name)}">
       <div class="room-top">
         ${r.foto ? `<div class="room-foto"><img src="${esc(r.foto)}" alt="${esc(r.name)}"></div>` : ''}
         <button class="fav-btn ${esFavorita(r.id) ? 'on' : ''}" data-fav="${r.id}" title="Guardar como favorita">${esFavorita(r.id) ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path fill="currentColor" d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>' : '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>'}</button>
@@ -1897,7 +1901,9 @@ function elegirSala(roomId) {
 function renderSlots() {
   const room = salasPublicas().find(r => r.id === sel.roomId);
   if (!room) { goStep(2); renderRooms(); return; }
-  $('#slots-title').innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> ${esc(room.name)} · ${fmtDate(sel.date)}`;
+    $('#slots-title').innerHTML = `<svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><polyline points=\"12 6 12 12 16 14\"/></svg> Elegí el horario`;
+  const s3 = document.getElementById('step3-context');
+  if (s3) s3.textContent = room.name + ' · ' + fmtDate(sel.date) + '. Tocá un horario para empezar.';
   const { closed, slots } = slotsFor(sel.date, sel.roomId);
   const grid = $('#slots-grid');
   const bar = $('#range-bar');
