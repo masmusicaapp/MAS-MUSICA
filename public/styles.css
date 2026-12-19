@@ -5925,3 +5925,12 @@ h1 svg, h2 svg, h3 svg, .sub svg, .tag svg, .badge svg, .stat span svg { vertica
 .cal-day .dot{line-height:1}
 #step-1 .cal-day{display:flex;align-items:center;justify-content:center}
 #step-1 .cal-h{display:flex;align-items:flex-end;justify-content:center}
+/* fix inicio alineacion */
+.home-step-pill{display:inline-flex;align-items:center;justify-content:center;line-height:1;vertical-align:middle;padding:0}
+.home-sub{align-items:center;line-height:1.4}
+.cal-nav{align-items:center}
+.cal-nav .btn,.cal-nav button{display:inline-flex;align-items:center;justify-content:center;line-height:1}
+.cal-nav strong{display:inline-flex;align-items:center;line-height:1.2}
+.btn-sm{display:inline-flex;align-items:center;justify-content:center;line-height:1.1}
+.cal-day .dot{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;line-height:1}
+#step-1 .cal-day .dot{display:inline-flex;align-items:center;justify-content:center}
