@@ -5804,6 +5804,19 @@ h1 svg, h2 svg, h3 svg, .sub svg, .tag svg, .badge svg, .stat span svg { vertica
 .cr-btn-secondary { background: var(--panel); color: var(--text); border: 1px solid var(--line); }
 .cr-fine { text-align: center; color: var(--muted); font-size: 13px; margin-top: 4px; line-height: 1.5; }
 
+/* ---------- Selector de forma de pago (seña o total) ---------- */
+.cr-opciones .cr-label { margin-bottom: 10px; }
+.cr-opts { display: flex; flex-direction: column; gap: 10px; }
+.cr-opt { display: flex; gap: 12px; align-items: flex-start; text-align: left; width: 100%; background: var(--panel); border: 2px solid var(--line); border-radius: 12px; padding: 12px 14px; cursor: pointer; color: var(--text); transition: border-color .15s, background .15s; }
+.cr-opt:hover { border-color: var(--muted); }
+.cr-opt.on { border-color: var(--ok); background: rgba(34,197,94,.08); }
+.cr-opt-check { flex: 0 0 auto; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); display: flex; align-items: center; justify-content: center; margin-top: 1px; color: transparent; transition: all .15s; }
+.cr-opt.on .cr-opt-check { border-color: var(--ok); background: var(--ok); color: #04210e; }
+.cr-opt-txt { display: flex; flex-direction: column; gap: 2px; }
+.cr-opt-txt b { font-size: 15px; }
+.cr-opt-amount { font-size: 20px; font-weight: 800; color: var(--text); }
+.cr-opt-txt small { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+
 /* ---------- Mis reservas (compacto) ---------- */
 .mine-card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
 .mine-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
@@ -5882,3 +5895,26 @@ h1 svg, h2 svg, h3 svg, .sub svg, .tag svg, .badge svg, .stat span svg { vertica
   }
   #home-mine-body { padding-bottom: 16px; }
 }
+/* ===== Home hero / simplificación visual ===== */
+.home-hero{margin:4px 2px 18px;padding:6px 2px 2px}
+.home-eyebrow{margin:0 0 8px;font-size:.76rem;font-weight:800;letter-spacing:1.4px;text-transform:uppercase;color:var(--accent2)}
+.home-title{margin:0;font-size:clamp(1.7rem,4vw,2.6rem);line-height:1.05;max-width:780px}
+.home-sub{margin:10px 0 0;color:var(--muted);font-size:.96rem;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.home-step-pill{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:999px;background:rgba(0,160,56,.16);color:var(--accent2);font-size:.74rem;font-weight:800;border:1px solid rgba(0,160,56,.28)}
+.home-step-sep{opacity:.5}
+.panel-primary{padding:24px}
+.panel-kicker{margin:0 0 4px;font-size:.72rem;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:var(--accent2)}
+.panel-sub{margin:6px 0 0}
+.rooms-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.02)}
+.rooms-toolbar-right{display:flex;gap:8px;flex-wrap:wrap}
+.room-card{cursor:pointer}
+.room-card:hover{transform:translateY(-3px);box-shadow:0 14px 30px rgba(0,0,0,.2);border-color:rgba(0,160,56,.45)}
+.room-card .room-info::after{content:'Elegir esta sala →';margin-top:10px;font-size:.8rem;font-weight:700;color:var(--accent2);letter-spacing:.2px}
+.cal-day{min-height:52px;font-weight:600}
+.cal-day.sel{box-shadow:0 0 0 2px rgba(0,160,56,.22), 0 8px 18px rgba(0,160,56,.25)}
+.step{animation:fadeStep .18s ease}
+@keyframes fadeStep{from{opacity:.55;transform:translateY(4px)}to{opacity:1;transform:none}}
+.cr-stepper{grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px;margin-bottom:10px}
+.cr-step{font-size:11px;text-align:center}
+.cr-step::before{height:5px;margin-bottom:8px;border-radius:999px}
+@media (max-width: 700px){.home-title{font-size:1.8rem}.home-sub{font-size:.88rem;gap:6px}.rooms-toolbar{align-items:flex-start}.rooms-toolbar-right{width:100%}.rooms-toolbar-right .btn{flex:1}}
