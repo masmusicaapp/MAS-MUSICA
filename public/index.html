@@ -51,7 +51,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@500;600;700&family=Barlow+Condensed:ital,wght@1,900&display=swap">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
       integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-<link rel="stylesheet" href="styles.css?v=130">
+<link rel="stylesheet" href="styles.css?v=132">
 </head>
 <body>
 <div id="carga-global" class="carga-global"></div>
@@ -248,6 +248,7 @@
     <button class="admin-tab" data-ptab="reservas">Listado</button>
     <span class="admin-tab-group">Dinero</span>
     <button class="admin-tab" data-ptab="movimientos">Movimientos</button>
+    <button class="admin-tab" data-ptab="pagos">Caja y pagos</button>
     <span class="admin-tab-group">Cuenta</span>
     <button class="admin-tab" data-ptab="datos">Datos de la cuenta</button>
   </nav>
@@ -416,6 +417,17 @@
     <div class="panel">
       <div class="panel-head"><h2><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1v22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg> Movimientos</h2></div>
       <div id="panel-movimientos"></div>
+    </div>
+  </section>
+
+  <section id="ptab-pagos" class="tab" hidden>
+    <div class="panel">
+      <div class="panel-head">
+        <h2><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg> Caja y pagos</h2>
+        <button class="btn btn-sm" id="btn-exportar-pagos-sala">Exportar CSV</button>
+      </div>
+      <p class="muted small">Pagos recibidos por Mercado Pago/simulado, comisiones y lo que corresponde a la sala.</p>
+      <div id="panel-pagos-sala"></div>
     </div>
   </section>
 
@@ -858,7 +870,21 @@
       </div>
       <div id="pagos-tabla-salas" style="overflow-x: auto; margin-top: 8px;"></div>
 
-      <h3 class="sub" style="margin-top: 28px;">Detalle de Reservas con Seña</h3>
+      <div class="panel-head" style="margin-top: 28px; gap:8px; flex-wrap:wrap;">
+        <h3 class="sub" style="margin: 0;">Detalle de Reservas con Seña</h3>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-left:auto;">
+          <select id="pagos-filtro-sala" class="btn-sm"><option value="">Todas las salas</option></select>
+          <select id="pagos-filtro-estado" class="btn-sm">
+            <option value="">Todos los estados</option>
+            <option value="aprobado">Aprobado</option>
+            <option value="pendiente">Pendiente</option>
+            <option value="rechazado">Rechazado</option>
+            <option value="reembolsado">Reembolsado</option>
+          </select>
+          <input type="month" id="pagos-filtro-mes" class="btn-sm" />
+          <button class="btn btn-sm" id="btn-exportar-pagos-admin">Exportar CSV</button>
+        </div>
+      </div>
       <div id="pagos-tabla-reservas" style="overflow-x: auto; margin-top: 8px;"></div>
 
       <div class="panel-head" style="margin-top: 32px;">
@@ -1000,7 +1026,7 @@
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
         integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script src="app.js?v=130"></script>
+<script src="app.js?v=132"></script>
 <script>
   /* Fallback: si a los 1.5s la app no arrancó (init lento o trabado), forzar el arranque.
      Espera a que state esté cargado: llamar a arrancarApp con state en null tiraba
