@@ -459,46 +459,81 @@ async function pagarSenaDesde(r) {
     toast(e.message || 'No se pudo iniciar el pago', 'error');
     return;
   }
-  if (data.url && urlSegura(data.url)) {
-    toast('Te llevamos a Mercado Pago para pagar la seña…', 'ok');
-    setTimeout(() => {
-      try { window.open(urlSegura(data.url), '_blank', 'noopener'); } catch (e) { location.href = urlSegura(data.url); }
-    }, 1300);
-    return;
-  }
   const room = state.rooms.find(x => x.id === r.roomId);
   const sena = data.sena != null ? data.sena : r.sena;
   const total = data.total != null ? data.total : r.total;
   const saldo = data.saldo != null ? data.saldo : r.saldo;
+  let urlSena = urlSegura((data.pago && (data.pago.urlSena || data.pago.url)) || data.urlSena || data.url);
+  let urlTotal = urlSegura((data.pago && data.pago.urlTotal) || data.urlTotal);
+  const modoSim = !!(data.simulado || (data.pago && data.pago.simulado));
   openModal(`
     <div class="success">
-      <h3>Falta pagar la seña</h3>
+      <h3>Falta pagar</h3>
       <p><strong>${esc(r.name || '')}</strong></p>
       <p>${fmtDate(r.date)} · ${esc(room ? room.name : '')} · ${r.start} – ${r.end}</p>
-      <p class="accent"><strong>Seña a pagar ahora: ${fmtMoney(sena)}</strong></p>
-      <p class="muted small">Total ${fmtMoney(total)} · el saldo de ${fmtMoney(saldo)} se paga en la sala.</p>
-      ${data.simulado
-        ? '<button class="btn btn-primary" id="pg-pagar">Pagar la seña (prueba)</button>'
-        : '<p class="muted small">El cobro de la seña no está activo.</p>'}
+      ${(urlSena || urlTotal || modoSim) ? `
+        <p class="muted small">Elegí cómo pagar para ir directo a Mercado Pago:</p>
+        <div class="cr-opts">
+          <button type="button" class="cr-opt" id="pg-sena">
+            <span class="cr-opt-check" aria-hidden="true"></span>
+            <span class="cr-opt-body">
+              <span class="cr-opt-title">Pagar la seña${modoSim ? ' (prueba)' : ''}</span>
+              <span class="cr-opt-sub">${fmtMoney(sena)} · El saldo de ${fmtMoney(saldo)} se paga en la sala.</span>
+            </span>
+          </button>
+          <button type="button" class="cr-opt" id="pg-total">
+            <span class="cr-opt-check" aria-hidden="true"></span>
+            <span class="cr-opt-body">
+              <span class="cr-opt-title">Pagar el total${modoSim ? ' (prueba)' : ''}</span>
+              <span class="cr-opt-sub">${fmtMoney(total)} · Pagás todo ahora, sin saldo pendiente.</span>
+            </span>
+          </button>
+        </div>`
+        : `<p class="accent"><strong>Seña: ${fmtMoney(sena)}</strong> · Total: ${fmtMoney(total)}</p>
+           <p class="muted small">El cobro no está activo.</p>`}
       <button class="btn" id="pg-cerrar">Cerrar</button>
     </div>`);
   $('#pg-cerrar').onclick = closeModal;
-  const btn = $('#pg-pagar');
-  if (btn) btn.onclick = async () => {
-    btn.disabled = true;
+  const ir = async (modo) => {
+    const btns = $$('#modal-box .cr-opt'); btns.forEach(x => x.disabled = true);
     try {
-      const res = await api('/api/pagos/simular', { method: 'POST', body: { reservaId: r.id, resultado: 'aprobado' } });
-      if (res && res.state) state = res.state;
-      if (yo) cargarNotificaciones();
+      if (modoSim) {
+        const res = await api('/api/pagos/simular', { method: 'POST', body: { reservaId: r.id, resultado: 'aprobado', modo } });
+        if (res && res.state) state = res.state;
+        if (yo) cargarNotificaciones();
+        closeModal();
+        renderMineRapido();
+        renderMine();
+        renderCalendar();
+        toast(modo === 'total' ? 'Total pagado (prueba) La reserva quedó confirmada' : 'Seña pagada (prueba) La reserva quedó confirmada', 'ok');
+        return;
+      }
+      let destino = modo === 'total' ? urlTotal : urlSena;
+      if (!destino) {
+        try {
+          const info = await api('/api/pagos/reintentar', { method: 'POST', body: { reservaId: r.id, modo } });
+          if (info && info.pago) {
+            if (info.pago.urlSena || info.pago.url) urlSena = urlSegura(info.pago.urlSena || info.pago.url);
+            if (info.pago.urlTotal) urlTotal = urlSegura(info.pago.urlTotal);
+          } else {
+            if (info.urlSena || info.url) urlSena = urlSegura(info.urlSena || info.url);
+            if (info.urlTotal) urlTotal = urlSegura(info.urlTotal);
+          }
+          destino = modo === 'total' ? urlTotal : urlSena;
+        } catch (e2) { toast(e2.message || 'No se pudo iniciar el pago', 'error'); btns.forEach(x => x.disabled = false); return; }
+      }
+      if (!destino) { toast('No hay link de pago', 'error'); btns.forEach(x => x.disabled = false); return; }
+      toast(modo === 'total' ? 'Te llevamos a Mercado Pago para pagar el total…' : 'Te llevamos a Mercado Pago para pagar la seña…', 'ok');
+      try { window.open(destino, '_blank', 'noopener'); } catch(e) { location.href = destino; }
+      iniciarVerificacionPago(r.id, r.roomId);
       closeModal();
-      renderMineRapido();
-      renderMine();
-      toast('Seña pagada (prueba) La reserva quedó confirmada', 'ok');
     } catch (err) {
-      toast(err.message || 'No se pudo simular el pago', 'error');
-      btn.disabled = false;
+      toast(err.message || 'No se pudo procesar el pago', 'error');
+      btns.forEach(x => x.disabled = false);
     }
   };
+  const bSena = $('#pg-sena'); if (bSena) bSena.onclick = () => ir('sena');
+  const bTotal = $('#pg-total'); if (bTotal) bTotal.onclick = () => ir('total');
 }
 
 /* ---------- Perfil de la banda dentro de Mis reservas ---------- */
@@ -2410,19 +2445,42 @@ async function confirmBooking() {
   localStorage.setItem(MINE_KEY, JSON.stringify(mineIds));
   if (yo) cargarNotificaciones();
   if (data.pago) {
+    try {
+      document.getElementById('view-book').hidden = false;
+      document.getElementById('view-public').hidden = true;
+      document.getElementById('view-mine').hidden = true;
+      document.getElementById('view-owner').hidden = true;
+      document.getElementById('view-admin').hidden = true;
+      document.getElementById('view-salas').hidden = true;
+      document.getElementById('paso1').hidden = true;
+      document.getElementById('paso2').hidden = true;
+      document.getElementById('paso3').hidden = true;
+      document.getElementById('paso4').hidden = false;
+      document.querySelectorAll('.book-steps .step').forEach((s,i) => { s.classList.remove('on'); if (i === 3) s.classList.add('on'); });
+    } catch(e){}
     const roomP = state.rooms.find(r => r.id === sel.roomId);
     const hasta = new Date(data.pago.venceEn).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
-    const pagarUrl = urlSegura(data.pago.url);
-    const okConfirmada = () => `
+    let modoPago = 'sena';
+    if (!document.getElementById('view-book').hidden && !document.getElementById('paso4').hidden) {
+    try {
+      document.getElementById('paso1').hidden = true;
+      document.getElementById('paso2').hidden = true;
+      document.getElementById('paso3').hidden = true;
+      document.getElementById('paso4').hidden = false;
+    } catch(e){}
+  }
+  const okConfirmada = () => `
       <div class="success">
         <div class="ok-mark"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></div>
         <h3>¡Reserva confirmada!</h3>
         <p><strong>${esc(name)}</strong></p>
         <p>${esc(roomP ? roomP.name : '')} · ${data.reservation.start} – ${data.reservation.end}</p>
-        <p class="muted small">Seña pagada (modo prueba). La sala ya recibió el aviso.</p>
+        <p class="muted small">${modoPago === 'total' ? 'Pago total recibido' : 'Seña pagada'} (modo prueba). La sala ya recibió el aviso.</p>
         <button class="btn" id="bk-mine"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Ver mis reservas</button>
       </div>`;
     const pctSena = Math.max(1, Math.min(100, Math.round((data.pago.sena / data.pago.total) * 100)));
+    const urlSena = urlSegura(data.pago.urlSena || data.pago.url);
+    const urlTotal = urlSegura(data.pago.urlTotal);
     $('#confirm-body').innerHTML = `
       <div class="confirma-reserva">
         <div class="cr-stepper" aria-label="Progreso de la reserva">
@@ -2465,21 +2523,83 @@ async function confirmBooking() {
           </div>
         </section>
 
+        <section class="cr-card cr-opciones">
+          <div class="cr-label">¿Cómo querés pagar?</div>
+          <div class="cr-opts" role="radiogroup" aria-label="Forma de pago">
+            <button type="button" class="cr-opt on" data-modo="sena">
+              <span class="cr-opt-check" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
+              <span class="cr-opt-txt">
+                <b>Pagar la seña</b>
+                <span class="cr-opt-amount">${fmtMoney(data.pago.sena)}</span>
+                <small>Ahora pagás la seña (${pctSena}%). El saldo de ${fmtMoney(data.pago.saldo)} lo abonás en la sala el día del turno.</small>
+              </span>
+            </button>
+            <button type="button" class="cr-opt" data-modo="total">
+              <span class="cr-opt-check" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
+              <span class="cr-opt-txt">
+                <b>Pagar el total</b>
+                <span class="cr-opt-amount">${fmtMoney(data.pago.total)}</span>
+                <small>Pagás todo ahora. No te queda saldo pendiente en la sala.</small>
+              </span>
+            </button>
+          </div>
+          <p class="cr-fine" id="cr-opt-fine">El saldo de ${fmtMoney(data.pago.saldo)} se abona en la sala el día de tu turno.</p>
+        </section>
+
         <div class="cr-hold">
           <span class="cr-icon cr-icon-amber"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>
-          <div>Tu horario queda reservado hasta las <b>${hasta}</b>. Si no pagás la seña, se libera.</div>
+          <div>Tu horario queda reservado hasta las <b>${hasta}</b>. Si no pagás, se libera.</div>
         </div>
 
-        ${pagarUrl
-          ? `<a class="btn cr-btn-primary" href="${pagarUrl}" target="_blank" rel="noopener">Pagar seña con Mercado Pago</a>`
-          : data.pago.simulado
-            ? `<button class="btn cr-btn-primary" id="bk-pagar-prueba">Pagar la seña (prueba)</button>`
-            : '<p class="muted small">El cobro de la seña no está activo.</p>'}
+        <p class="muted small" style="margin:6px 0 0">Elegí cómo pagar para ir directamente a Mercado Pago:</p>
+        ${(!(urlSena || data.pago.urlTotal) && !data.pago.simulado) ? '<p class="muted small">El cobro no está activo.</p>' : ''}
         <button class="btn cr-btn-secondary" id="bk-cancelar-reserva"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg> Cancelar reserva</button>
         <button class="btn cr-btn-secondary" id="bk-mine"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Ver mis reservas</button>
-
-        <p class="cr-fine">El saldo de ${fmtMoney(data.pago.saldo)} se abona en la sala el día de tu turno.</p>
       </div>`;
+    /* Selector de forma de pago: seña (por defecto) o total - ir directo al pago */
+    const urlPago = () => (modoPago === 'total' && urlTotal) ? urlTotal : urlSena;
+    const irPagarDirecto = async (modo) => {
+      modoPago = modo;
+      $$('#confirm-body .cr-opt').forEach(x => x.classList.toggle('on', x.dataset.modo === modo));
+      const fine = $('#cr-opt-fine');
+      if (fine) fine.textContent = modoPago === 'total'
+        ? 'Pagás el total ahora. No te queda saldo pendiente en la sala.'
+        : `El saldo de ${fmtMoney(data.pago.saldo)} se abona en la sala el día de tu turno.`;
+      let destino = urlPago();
+      if (!destino) {
+        try {
+          const info = await api('/api/pagos/reintentar', { method: 'POST', body: { reservaId: data.reservation.id, modo: modoPago } });
+          if (info && info.pago) {
+            if (info.pago.urlSena || info.pago.url) urlSena = urlSegura(info.pago.urlSena || info.pago.url);
+            if (info.pago.urlTotal) urlTotal = urlSegura(info.pago.urlTotal);
+          }
+          destino = urlPago();
+        } catch (e) { toast(e.message || 'No se pudo iniciar el pago', 'error'); return; }
+      }
+      if (!destino) {
+        if (data.pago.simulado) {
+          try {
+            const res = await api('/api/pagos/simular', { method: 'POST', body: { reservaId: data.reservation.id, resultado: 'aprobado', modo: modoPago } });
+            if (res && res.state) state = res.state;
+            toast(modoPago === 'total' ? 'Total pagado (prueba)' : 'Seña pagada (prueba)', 'ok');
+            if (yo) cargarNotificaciones();
+            renderMineRapido();
+            $('#confirm-body').innerHTML = okConfirmada();
+            const bmine = $('#bk-mine');
+            if (bmine) bmine.onclick = () => { irAMisReservasInicio(); };
+            return;
+          } catch (err) { toast(err.message || 'No se pudo simular el pago', 'error'); return; }
+        }
+        toast('El cobro no está activo.', 'error');
+        return;
+      }
+      toast(modoPago === 'total' ? 'Te llevamos a Mercado Pago para pagar el total…' : 'Te llevamos a Mercado Pago para pagar la seña…', 'ok');
+      try { window.open(destino, '_blank', 'noopener'); } catch (e) { location.href = destino; }
+      iniciarVerificacionPago(data.reservation.id, sel.roomId);
+    };
+    $$('#confirm-body .cr-opt').forEach(b => {
+      b.onclick = () => irPagarDirecto(b.dataset.modo === 'total' ? 'total' : 'sena');
+    });
     $('#bk-mine').onclick = () => { irAMisReservasInicio(); };
     const btnCancelar = $('#bk-cancelar-reserva');
     if (btnCancelar) btnCancelar.onclick = async () => {
@@ -2504,30 +2624,7 @@ async function confirmBooking() {
         btnCancelar.disabled = false;
       }
     };
-    const btnPrueba = $('#bk-pagar-prueba');
-    if (btnPrueba) btnPrueba.onclick = async () => {
-      btnPrueba.disabled = true;
-      try {
-        const res = await api('/api/pagos/simular', { method: 'POST', body: { reservaId: data.reservation.id, resultado: 'aprobado' } });
-        if (res && res.state) state = res.state;
-        toast('Seña pagada (prueba)', 'ok');
-        if (yo) cargarNotificaciones();
-        renderMineRapido();
-        $('#confirm-body').innerHTML = okConfirmada();
-        $('#bk-mine').onclick = () => { irAMisReservasInicio(); };
-      } catch (err) {
-        toast(err.message || 'No se pudo simular el pago', 'error');
-        btnPrueba.disabled = false;
-      }
-    };
     renderMineRapido();
-    if (pagarUrl) {
-      toast('Te llevamos a Mercado Pago para pagar la seña…', 'ok');
-      setTimeout(() => {
-        try { window.open(pagarUrl, '_blank', 'noopener'); } catch (e) { location.href = pagarUrl; }
-      }, 1300);
-      iniciarVerificacionPago(data.reservation.id, sel.roomId);
-    }
     return;
   }
   const room = state.rooms.find(r => r.id === sel.roomId);
@@ -4943,11 +5040,11 @@ function renderPanelLogo() {
 function renderPanelTab(tab) {
   panelTab = tab;
   $$('.admin-tab[data-ptab]').forEach(b => b.classList.toggle('active', b.dataset.ptab === tab));
-  ['inicio', 'sala', 'disponibilidad', 'reservas', 'movimientos', 'datos'].forEach(t => { $('#ptab-' + t).hidden = t !== tab; });
+  ['inicio', 'sala', 'disponibilidad', 'reservas', 'movimientos', 'pagos', 'datos'].forEach(t => { $('#ptab-' + t).hidden = t !== tab; });
   if (!panelDatos) return;
   renderPanelLogo();
   renderPanelEstado();
-  ({ inicio: renderPanelInicio, sala: renderPanelSala, disponibilidad: renderPanelDisponibilidad, reservas: renderPanelReservas, movimientos: renderPanelMovimientos, datos: renderPanelDatos }[tab])();
+  ({ inicio: renderPanelInicio, sala: renderPanelSala, disponibilidad: renderPanelDisponibilidad, reservas: renderPanelReservas, movimientos: renderPanelMovimientos, pagos: renderPanelPagos, datos: renderPanelDatos }[tab])();
 }
 
 /* Reseñas de la sala, para la tarjeta de inicio del panel */
@@ -5136,6 +5233,119 @@ function descargarMovimientosExcel() {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   toast('Archivo descargado', 'ok');
+}
+
+/* ---------- Caja y pagos (sala) ---------- */
+function estadoPagoLabel(p) {
+  const m = { aprobado: 'Aprobado', pendiente: 'Pendiente', rechazado: 'Rechazado', reembolsado: 'Reembolsado', reembolso_pendiente: 'Reembolso pendiente', devuelto: 'Devuelto' };
+  return m[p] || p || '-';
+}
+function abrirComprobantePago(r, salaNombre) {
+  const monto = r.monto != null ? r.monto : r.sena;
+  const pagadoEn = r.pagadoEn ? new Date(r.pagadoEn).toLocaleString('es-AR') : '-';
+  const creado = r.creada ? new Date(r.creada).toLocaleString('es-AR') : '-';
+  const liq = r.liquidadoEn ? new Date(r.liquidadoEn).toLocaleString('es-AR') : 'Pendiente';
+  const modo = r.modo === 'total' ? 'Pago total' : 'Seña';
+  const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Comprobante ${esc(r.id)}</title>
+  <style>body{font-family:Arial,sans-serif;margin:24px;color:#111} .box{max-width:720px;margin:0 auto;border:1px solid #ddd;border-radius:10px;padding:20px}
+  h1{font-size:20px;margin:0 0 4px} .muted{color:#555;font-size:13px} table{width:100%;border-collapse:collapse;margin-top:14px}
+  td,th{padding:8px;border-bottom:1px solid #eee;text-align:left;font-size:14px} th{width:42%;color:#444} .total{font-size:16px;font-weight:700}
+  .badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#e8f5e9;color:#1b5e20;font-size:12px}
+  .actions{margin-top:16px;display:flex;gap:8px} button{padding:8px 12px;border:1px solid #ccc;background:#fff;border-radius:6px;cursor:pointer}
+  @media print{.actions{display:none} body{margin:0} .box{border:none}}</style></head><body>
+  <div class="box">
+    <h1>Comprobante interno de pago</h1>
+    <div class="muted">Más Música · Salas de ensayo · Emitido ${new Date().toLocaleString('es-AR')}</div>
+    <table>
+      <tr><th>Comprobante / Reserva</th><td>${esc(r.id)}</td></tr>
+      <tr><th>Estado pago</th><td><span class="badge">${esc(estadoPagoLabel(r.pago))}</span></td></tr>
+      <tr><th>Sala</th><td>${esc(salaNombre || r.roomId || '-')}</td></tr>
+      <tr><th>Cliente / Banda</th><td>${esc(r.name || '-')} ${r.phone ? '· ' + esc(r.phone) : ''}</td></tr>
+      <tr><th>Reserva</th><td>${esc(r.date || '-')} ${esc(r.start || '')}-${esc(r.end || '')}</td></tr>
+      <tr><th>Estado reserva</th><td>${esc(r.estado || '-')}</td></tr>
+      <tr><th>Tipo de cobro</th><td>${modo}</td></tr>
+      <tr><th>Monto cobrado</th><td class="total">${fmtMoney(monto)}</td></tr>
+      <tr><th>Total reserva</th><td>${fmtMoney(r.total)}</td></tr>
+      <tr><th>Saldo en sala</th><td>${r.modo === 'total' ? 'Sin saldo' : fmtMoney(r.saldo)}</td></tr>
+      <tr><th>Comisión plataforma</th><td>${fmtMoney(r.comision)}</td></tr>
+      <tr><th>Para la sala</th><td>${fmtMoney(r.paraSala)}</td></tr>
+      <tr><th>ID pago / ref</th><td>${esc(r.pagoId || '-')}</td></tr>
+      <tr><th>Proveedor</th><td>${esc(r.proveedor || '-')}</td></tr>
+      <tr><th>Fecha de pago</th><td>${pagadoEn}</td></tr>
+      <tr><th>Liquidación a sala</th><td>${liq}</td></tr>
+      <tr><th>Creada</th><td>${creado}</td></tr>
+    </table>
+    <div class="muted" style="margin-top:12px">Comprobante interno de uso administrativo. No reemplaza factura fiscal.</div>
+    <div class="actions"><button onclick="window.print()">Imprimir / Guardar PDF</button><button onclick="window.close()">Cerrar</button></div>
+  </div></body></html>`;
+  const w = window.open('', '_blank');
+  if (!w) { toast('Permití ventanas emergentes para ver el comprobante', 'error'); return; }
+  w.document.write(html); w.document.close();
+}
+
+function exportarPagosCSV(filas, nombreBase) {
+  const cols = ['Fecha reserva','Horario','Sala','Cliente','Teléfono','Estado reserva','Estado pago','Modo','Monto cobrado','Total reserva','Saldo','Comisión','Para sala','ID pago','Proveedor','Pagado en','Liquidado en'];
+  const escCsv = v => { const s = String(v == null ? '' : v); return /[;"\n\r]/.test(s) ? '"' + s.replace(/"/g,'""') + '"' : s; };
+  const lines = [cols.join(';')];
+  filas.forEach(r => {
+    lines.push([
+      r.date || '', `${r.start||''}-${r.end||''}`, r.salaNombre || '', r.name || '', r.phone || '', r.estado || '', r.pago || '',
+      r.modo === 'total' ? 'Total' : 'Seña', r.monto != null ? r.monto : r.sena, r.total, r.saldo, r.comision, r.paraSala,
+      r.pagoId || '', r.proveedor || '', r.pagadoEn ? new Date(r.pagadoEn).toLocaleString('es-AR') : '', r.liquidadoEn ? new Date(r.liquidadoEn).toLocaleString('es-AR') : ''
+    ].map(escCsv).join(';'));
+  });
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombreBase + '.csv'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function renderPanelPagos() {
+  const cont = $('#panel-pagos-sala');
+  if (!cont || !panelDatos) return;
+  const pagos = panelDatos.pagos || { reservas: [], salas: [] };
+  const room = panelDatos.room || {};
+  const filas = (pagos.reservas || []).map(r => Object.assign({ salaNombre: room.name || '' }, r));
+  const aprobadas = filas.filter(r => r.pago === 'aprobado' && r.estado !== 'cancelada');
+  const totalCobrado = aprobadas.reduce((s,r)=>s+(Number(r.monto!=null?r.monto:r.sena)||0),0);
+  const totalComision = aprobadas.reduce((s,r)=>s+(Number(r.comision)||0),0);
+  const totalSala = aprobadas.reduce((s,r)=>s+(Number(r.paraSala)||0),0);
+  const totalLiquidado = aprobadas.filter(r=>r.liquidadoEn).reduce((s,r)=>s+(Number(r.paraSala)||0),0);
+  const totalPorLiquidar = totalSala - totalLiquidado;
+
+  const rows = filas.slice().sort((a,b)=> (b.pagadoEn||b.creada||0)-(a.pagadoEn||a.creada||0));
+  cont.innerHTML = `
+    <div class="admin-stats mov-stats">
+      <div class="stat"><span>Cobrado aprobado</span><b>${fmtMoney(totalCobrado)}</b></div>
+      <div class="stat"><span>Comisión plataforma</span><b>${fmtMoney(totalComision)}</b></div>
+      <div class="stat"><span>Para la sala</span><b>${fmtMoney(totalSala)}</b></div>
+      <div class="stat"><span>Por liquidar</span><b style="color:var(--warn)">${fmtMoney(totalPorLiquidar)}</b></div>
+      <div class="stat"><span>Liquidado</span><b>${fmtMoney(totalLiquidado)}</b></div>
+    </div>
+    <div class="mov-wrap">
+      <table class="mov-table">
+        <thead><tr><th>Fecha</th><th>Reserva</th><th>Cliente</th><th>Pago</th><th class="num">Cobrado</th><th class="num">Comisión</th><th class="num">Para sala</th><th>Estado</th><th>Liquidación</th><th></th></tr></thead>
+        <tbody>${rows.length ? rows.map(r => {
+          const liq = r.liquidadoEn ? `<span class="mov-estado ok">Transferido</span>` : (r.pago==='aprobado' && r.estado!=='cancelada' ? `<span class="mov-estado pend">Por transferir</span>` : '-');
+          return `<tr>
+            <td>${esc(fmtFechaCorta(r.date))}</td>
+            <td>${esc(r.start)}-${esc(r.end)}</td>
+            <td>${esc(r.name||'-')}</td>
+            <td>${r.modo==='total'?'Total':'Seña'}<div class="muted small">${esc(estadoPagoLabel(r.pago))}</div></td>
+            <td class="num">${fmtMoney(r.monto!=null?r.monto:r.sena)}</td>
+            <td class="num">${fmtMoney(r.comision)}</td>
+            <td class="num">${fmtMoney(r.paraSala)}</td>
+            <td><span class="mov-estado ${r.pago==='aprobado'?'ok':r.pago==='pendiente'?'pend':'off'}">${esc(estadoPagoLabel(r.pago))}</span></td>
+            <td>${liq}</td>
+            <td><button class="btn btn-sm" data-comp="${esc(r.id)}">Comprobante</button></td>
+          </tr>`;
+        }).join('') : `<tr><td colspan="10" class="muted">No hay pagos registrados.</td></tr>`}</tbody>
+      </table>
+    </div>`;
+  cont.querySelectorAll('[data-comp]').forEach(btn => {
+    btn.onclick = () => { const r = rows.find(x => x.id === btn.dataset.comp); if (r) abrirComprobantePago(r, room.name); };
+  });
+  const exp = $('#btn-exportar-pagos-sala');
+  if (exp) exp.onclick = () => exportarPagosCSV(rows, `caja-${(room.name||'sala').replace(/[^a-z0-9]+/gi,'-').toLowerCase()}`);
 }
 
 function renderPanelEstado() {
@@ -7556,7 +7766,7 @@ async function renderPagosAdmin() {
     });
 
     cards.innerHTML = `
-      <div class="stat"><span>${ICO_SVG.tarjeta} Señas cobradas</span><strong>${fmtMoney(totalCobrado)}</strong></div>
+      <div class="stat"><span>${ICO_SVG.tarjeta} Cobrado (señas y totales)</span><strong>${fmtMoney(totalCobrado)}</strong></div>
       <div class="stat"><span>${ICO_SVG.precio} Comisión +Música</span><strong>${fmtMoney(totalComision)}</strong></div>
       <div class="stat"><span>${ICO_SVG.edificio} Asignado a salas</span><strong>${fmtMoney(totalParaSala)}</strong></div>
       <div class="stat" style="${totalPorLiquidar > 0 ? 'border: 1px solid var(--warn, #e67e22);' : ''}">
@@ -7574,7 +7784,7 @@ async function renderPagosAdmin() {
           <thead>
             <tr>
               <th>Sala</th>
-              <th>Cobrado en señas</th>
+              <th>Cobrado (señas y totales)</th>
               <th>Comisión app</th>
               <th>Para la sala</th>
               <th>Ya transferido</th>
@@ -7642,64 +7852,70 @@ async function renderPagosAdmin() {
       });
     }
 
-    // Tabla de reservas con seña
-    if (!data.reservas || data.reservas.length === 0) {
-      tablaRes.innerHTML = '<p class="muted small">No hay reservas registradas en el historial de pagos.</p>';
-    } else {
-      tablaRes.innerHTML = `
-        <table>
-          <thead>
-            <tr>
-              <th>Fecha y hora</th>
-              <th>Sala</th>
-              <th>Banda / Cliente</th>
-              <th>Total reserva</th>
-              <th>Seña pagada</th>
-              <th>Saldo en sala</th>
-              <th>Estado pago</th>
-              <th>Liquidación</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${data.reservas.slice().reverse().map(res => {
+    // Tabla de reservas con seña (conciliación)
+    const fSala = $('#pagos-filtro-sala');
+    const fEst = $('#pagos-filtro-estado');
+    const fMes = $('#pagos-filtro-mes');
+    if (fSala) {
+      const prev = fSala.value;
+      const salasOpts = (data.salas || []).map(s => `<option value="${esc(s.roomId)}">${esc(s.sala)}</option>`).join('');
+      fSala.innerHTML = `<option value="">Todas las salas</option>${salasOpts}`;
+      if (prev) fSala.value = prev;
+    }
+    const aplicarFiltroPagos = () => {
+      const roomId = fSala ? fSala.value : '';
+      const est = fEst ? fEst.value : '';
+      const mes = fMes ? fMes.value : '';
+      let filas = (data.reservas || []).slice().reverse();
+      if (roomId) filas = filas.filter(r => r.roomId === roomId);
+      if (est) filas = filas.filter(r => r.pago === est);
+      if (mes) filas = filas.filter(r => String(r.date || '').startsWith(mes));
+      if (!filas.length) {
+        tablaRes.innerHTML = '<p class="muted small">No hay pagos para los filtros seleccionados.</p>';
+      } else {
+        tablaRes.innerHTML = `
+          <table>
+            <thead><tr>
+              <th>Fecha reserva</th><th>Sala</th><th>Cliente</th><th>Pago</th><th>Cobrado</th><th>Saldo</th><th>Comisión</th><th>Para sala</th><th>Estado</th><th>Liquidación</th><th>ID pago</th><th></th>
+            </tr></thead>
+            <tbody>${filas.map(res => {
               const room = (state.rooms || []).find(x => x.id === res.roomId);
               const salaNom = room ? room.name : res.roomId;
-              let pagoTag = `<span class="pill">${esc(res.pago || '—')}</span>`;
-              if (res.pago === 'aprobado') {
-                pagoTag = `<span class="pill pill-ok">${ICO_SVG.check} Aprobado</span>`;
-              } else if (res.pago === 'pendiente') {
-                pagoTag = `<span class="pill pill-warn">${ICO_SVG.reloj} Pendiente</span>`;
-              } else if (res.pago === 'reembolsado' || res.pago === 'reembolso_pendiente') {
-                pagoTag = `<span class="pill pill-danger">${ICO_SVG.reembolso} Reembolso</span>`;
-              }
-
-              let liqTag = '—';
+              let pagoTag = `<span class="pill">${esc(res.pago || '-')}</span>`;
+              if (res.pago === 'aprobado') pagoTag = `<span class="pill pill-ok">${ICO_SVG.check} Aprobado</span>`;
+              else if (res.pago === 'pendiente') pagoTag = `<span class="pill pill-warn">${ICO_SVG.reloj} Pendiente</span>`;
+              else if (res.pago === 'reembolsado' || res.pago === 'reembolso_pendiente') pagoTag = `<span class="pill pill-danger">${ICO_SVG.reembolso} Reembolso</span>`;
+              let liqTag = '-';
               if (res.pago === 'aprobado' && res.estado !== 'cancelada') {
-                if (res.liquidadoEn) {
-                  const d = new Date(res.liquidadoEn);
-                  liqTag = `<span class="muted small" title="${d.toLocaleString()}">${ICO_SVG.check} Transferido (${d.getDate()}/${d.getMonth()+1})</span>`;
-                } else {
-                  liqTag = `<span class="pill pill-warn">Por transferir</span>`;
-                }
+                liqTag = res.liquidadoEn
+                  ? `<span class="muted small">${ICO_SVG.check} ${new Date(res.liquidadoEn).toLocaleDateString('es-AR')}</span>`
+                  : `<span class="pill pill-warn">Por transferir</span>`;
               }
-
-              return `
-                <tr>
-                  <td>${esc(res.date)} ${esc(res.start)} - ${esc(res.end)}</td>
-                  <td>${esc(salaNom)}</td>
-                  <td><strong>${esc(res.name || '—')}</strong></td>
-                  <td>${fmtMoney(res.total)}</td>
-                  <td><strong>${fmtMoney(res.sena)}</strong></td>
-                  <td>${fmtMoney(res.saldo)}</td>
-                  <td>${pagoTag}</td>
-                  <td>${liqTag}</td>
-                </tr>
-              `;
-            }).join('')}
-          </tbody>
-        </table>
-      `;
-    }
+              const cobrado = res.monto != null ? res.monto : res.sena;
+              return `<tr>
+                <td>${esc(res.date)} ${esc(res.start)}-${esc(res.end)}<div class="muted small">${res.pagadoEn ? 'Pagado ' + new Date(res.pagadoEn).toLocaleDateString('es-AR') : ''}</div></td>
+                <td>${esc(salaNom)}</td>
+                <td><strong>${esc(res.name||'-')}</strong><div class="muted small">${esc(res.phone||'')}</div></td>
+                <td>${res.modo==='total' ? '<span class="pill pill-ok">Total</span>' : '<span class="muted small">Seña</span>'}</td>
+                <td><strong>${fmtMoney(cobrado)}</strong></td>
+                <td>${res.modo==='total' ? '<span class="muted small">-</span>' : fmtMoney(res.saldo)}</td>
+                <td>${fmtMoney(res.comision)}</td>
+                <td>${fmtMoney(res.paraSala)}</td>
+                <td>${pagoTag}</td>
+                <td>${liqTag}</td>
+                <td class="muted small">${esc(res.pagoId||'-')}</td>
+                <td><button class="btn btn-sm" data-comp-admin="${esc(res.id)}">Comprobante</button></td>
+              </tr>`;
+            }).join('')}</tbody></table>`;
+        tablaRes.querySelectorAll('[data-comp-admin]').forEach(btn => {
+          btn.onclick = () => { const r = (data.reservas||[]).find(x=>x.id===btn.dataset.compAdmin); if (r) { const room=(state.rooms||[]).find(x=>x.id===r.roomId); abrirComprobantePago(r, room?room.name:r.roomId); } };
+        });
+      }
+      const btnExp = $('#btn-exportar-pagos-admin');
+      if (btnExp) btnExp.onclick = () => exportarPagosCSV(filas.map(r => { const room=(state.rooms||[]).find(x=>x.id===r.roomId); return Object.assign({salaNombre: room?room.name:r.roomId}, r); }), 'pagos-conciliacion');
+    };
+    [fSala, fEst, fMes].forEach(el => { if (el) el.onchange = aplicarFiltroPagos; });
+    aplicarFiltroPagos();
 
     // ===== Suscripciones al Chat Global (con desglose de IVA) =====
     const chatCards = $('#pagos-chat-cards');
