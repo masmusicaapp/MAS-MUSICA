@@ -1050,6 +1050,11 @@ function mailReserva(state, r, room, esDueno) {
     };
   }
 
+  const pagoTotal = r.pago && r.pago.modo === 'total';
+  const pagado = pagoTotal
+    ? `Pagaste el total de $${(r.total || 0).toLocaleString('es-AR')}. No te queda saldo pendiente.`
+    : `Pagaste la seña de $${(r.sena || 0).toLocaleString('es-AR')}. El saldo de $${(r.saldo || 0).toLocaleString('es-AR')} se abona en la sala el día del turno.`;
+
   return {
     asunto: `Reserva confirmada · ${sala} · ${cuando}`,
     texto:
@@ -1058,6 +1063,7 @@ function mailReserva(state, r, room, esDueno) {
       `Día: ${cuando}\n` +
       `Horario: ${horario}\n` +
       `A nombre de: ${r.name}\n\n` +
+      `${pagado}\n\n` +
       `Si tenés que cancelar, hacelo desde «Mis reservas» en la app.\n\n` +
       `¡Buen ensayo!\nMás Música`,
   };
@@ -1216,17 +1222,21 @@ async function mpFetch(ruta, opciones = {}) {
   return json;
 }
 
-async function crearPreferencia(reserva, room) {
+async function crearPreferencia(reserva, room, opcion) {
+  /* opcion: 'total' → cobra el 100%; cualquier otra cosa cobra la seña */
+  const monto = opcion === 'total' ? reserva.total : reserva.sena;
+  const etiqueta = opcion === 'total' ? 'Pago total' : 'Seña';
+  const ref = opcion === 'total' ? `${reserva.id}:total` : reserva.id;
   const pref = await mpFetch('/checkout/preferences', {
     method: 'POST',
     body: {
       items: [{
-        title: `Seña · ${room.name} · ${reserva.date} ${reserva.start}-${reserva.end}`.slice(0, 120),
+        title: `${etiqueta} · ${room.name} · ${reserva.date} ${reserva.start}-${reserva.end}`.slice(0, 120),
         quantity: 1,
-        unit_price: reserva.sena,
+        unit_price: monto,
         currency_id: MP_MONEDA,
       }],
-      external_reference: reserva.id,
+      external_reference: ref,
       back_urls: {
         success: `${BASE_URL}/?pago=ok`,
         pending: `${BASE_URL}/?pago=pendiente`,
@@ -1456,15 +1466,27 @@ const puntajeSala = (state, roomId) => {
   return { promedio: Math.round((suma / lista.length) * 10) / 10, total: lista.length };
 };
 
-function confirmarPorPago(state, r, pagoId) {
+function confirmarPorPago(state, r, pagoId, modo) {
   r.estado = 'confirmada';
   delete r.cancelada;
   delete r.motivoCancelacion;
   r.pago = Object.assign(r.pago || {}, { estado: 'aprobado', pagoId: String(pagoId || ''), pagadoEn: Date.now() });
+  /* Modo de pago: 'total' cobra todo por Mercado Pago (no queda saldo en la sala),
+     'sena' (por defecto) cobra solo la seña y el saldo se abona en la sala. */
+  if (modo) r.pago.modo = modo;
+  const modoFinal = r.pago.modo === 'total' ? 'total' : 'sena';
+  r.pago.modo = modoFinal;
+  r.pago.monto = modoFinal === 'total' ? r.total : r.sena;
+  /* Comisión y monto para la sala según lo realmente cobrado */
+  const comPct = reglasPago(state).comisionPorcentaje;
+  r.comision = Math.round(r.pago.monto * comPct / 100);
+  r.paraSala = r.pago.monto - r.comision;
+  r.pagadoTotal = modoFinal === 'total';
   const room = state.rooms.find(x => x.id === r.roomId);
   const detalle = `${room ? room.name : 'Sala'} · ${fmtFechaCorta(r.date)} · ${r.start}–${r.end}`;
-  if (r.userId) avisar(state, r.userId, 'Reserva confirmada', `${detalle} · Seña recibida`, 'ok', { reservaId: r.id, roomId: r.roomId });
-  if (room && room.ownerId) avisar(state, room.ownerId, 'Nueva reserva', `${r.name} reservó ${room.name} el ${fmtFechaCorta(r.date)}, de ${r.start} a ${r.end} (seña pagada)`, 'info', { reservaId: r.id, roomId: r.roomId, para: 'dueno' });
+  const quePago = modoFinal === 'total' ? 'Pago total recibido' : 'Seña recibida';
+  if (r.userId) avisar(state, r.userId, 'Reserva confirmada', `${detalle} · ${quePago}`, 'ok', { reservaId: r.id, roomId: r.roomId });
+  if (room && room.ownerId) avisar(state, room.ownerId, 'Nueva reserva', `${r.name} reservó ${room.name} el ${fmtFechaCorta(r.date)}, de ${r.start} a ${r.end} (${modoFinal === 'total' ? 'pagó el total' : 'seña pagada'})`, 'info', { reservaId: r.id, roomId: r.roomId, para: 'dueno' });
   avisarReservaPorMail(state, r);
 }
 
@@ -1490,19 +1512,27 @@ async function procesarPago(state, pagoId, datos) {
     return solicitud;
   }
 
-  const r = state.reservations.find(x => x.id === pago.external_reference);
+  /* El external_reference puede venir como "<id>" (seña) o "<id>:total" (pago total) */
+  const refCompleta = String(pago.external_reference || '');
+  const esPagoTotal = refCompleta.endsWith(':total');
+  const refReserva = esPagoTotal ? refCompleta.slice(0, -6) : refCompleta;
+  const r = state.reservations.find(x => x.id === refReserva);
   if (!r || !r.pago) return null;
-  if (Number(pago.transaction_amount) !== Number(r.sena)) {
+  /* El monto esperado depende de la opción elegida: seña o total.
+     Si ya está aprobado con un total y llega otro pago (p. ej. seña primero), se acepta igual. */
+  const montosOk = [Number(r.sena), Number(r.total)];
+  if (!montosOk.includes(Number(pago.transaction_amount))) {
     console.error('[pagos] monto inesperado en la reserva ' + r.id);
     return null;
   }
+  const modo = esPagoTotal ? 'total' : 'sena';
   if (pago.status === 'approved') {
-    if (r.pago.estado === 'aprobado') return r;
-    if (r.estado === 'pendiente_pago') { confirmarPorPago(state, r, pagoId); return r; }
-    /* La reserva ya estaba cancelada: si venció y el horario sigue libre, se recupera; si no, se devuelve la seña */
+    if (r.pago.estado === 'aprobado' && r.pago.modo === 'total') return r;
+    if (r.estado === 'pendiente_pago') { confirmarPorPago(state, r, pagoId, modo); return r; }
+    /* La reserva ya estaba cancelada: si venció y el horario sigue libre, se recupera; si no, se devuelve lo pagado */
     const libre = r.motivoCancelacion === MOTIVO_VENCIDA &&
       rangoDisponible(state, r.date, r.roomId, toMin(r.start), toMin(r.end), r.id);
-    if (libre) { confirmarPorPago(state, r, pagoId); return r; }
+    if (libre) { confirmarPorPago(state, r, pagoId, modo); return r; }
     r.pago.pagoId = String(pagoId);
     r.pago.estado = (await reembolsarSena(r)) ? 'reembolsado' : 'reembolso_pendiente';
     return r;
@@ -1520,7 +1550,8 @@ function resumenPagos(state, roomId) {
     const k = r.roomId;
     const f = porSala[k] = porSala[k] || { roomId: k, sala: room ? room.name : k, cobro: normalizarCobro(room && room.cobro), cobrado: 0, comision: 0, paraSala: 0, liquidado: 0, porLiquidar: 0 };
     if (r.pago.estado === 'aprobado' && r.estado !== 'cancelada') {
-      f.cobrado += r.sena; f.comision += r.comision; f.paraSala += r.paraSala;
+      const cobrado = r.pago.monto || r.sena;
+      f.cobrado += cobrado; f.comision += r.comision; f.paraSala += r.paraSala;
       if (r.pago.liquidadoEn) f.liquidado += r.paraSala; else f.porLiquidar += r.paraSala;
     }
   });
@@ -1553,9 +1584,13 @@ function resumenPagos(state, roomId) {
     modo: MODO_PAGOS,
     salas: Object.values(porSala),
     reservas: filas.map(r => ({
-      id: r.id, roomId: r.roomId, date: r.date, start: r.start, end: r.end, name: r.name, estado: r.estado,
+      id: r.id, roomId: r.roomId, date: r.date, start: r.start, end: r.end, name: r.name, phone: r.phone || '',
+      estado: r.estado, creada: r.createdAt || null,
       total: r.total, sena: r.sena, comision: r.comision, paraSala: r.paraSala, saldo: r.saldo,
-      pago: r.pago.estado, liquidadoEn: r.pago.liquidadoEn || null,
+      pago: r.pago.estado, pagoId: r.pago.pagoId || null, pagadoEn: r.pago.pagadoEn || null,
+      liquidadoEn: r.pago.liquidadoEn || null,
+      modo: r.pago.modo || 'sena', monto: r.pago.monto || r.sena,
+      proveedor: r.pago.simulado ? 'simulado' : 'mercadopago',
     })),
     chat: {
       ivaAlicuota: IVA_ALICUOTA,
@@ -2213,9 +2248,11 @@ async function handleApi(req, res, url, parts) {
     let pago;
     try {
       if (MODO_PAGOS === 'mercadopago') {
-        const pref = await crearPreferencia(reservation, room);
-        reservation.pago.preferenciaId = pref.id;
-        pago = { url: pref.url };
+        const prefSena = await crearPreferencia(reservation, room, 'sena');
+        reservation.pago.preferenciaId = prefSena.id;
+        const prefTotal = await crearPreferencia(reservation, room, 'total');
+        reservation.pago.preferenciaTotalId = prefTotal.id;
+        pago = { url: prefSena.url, urlSena: prefSena.url, urlTotal: prefTotal.url };
       } else {
         pago = { simulado: true };
       }
@@ -2223,7 +2260,7 @@ async function handleApi(req, res, url, parts) {
       console.error('[pagos] no se pudo crear el pago:', e.message);
       return sendJson(res, 502, { error: 'No pudimos iniciar el pago. Probá de nuevo en unos minutos.' });
     }
-    Object.assign(pago, { room_price: reservation.room_price, total_amount: reservation.total_amount, total: reservation.total, sena: reservation.sena, saldo: reservation.saldo, venceEn: reservation.venceEn });
+    Object.assign(pago, { room_price: reservation.room_price, total_amount: reservation.total_amount, total: reservation.total, sena: reservation.sena, saldo: reservation.saldo, venceEn: reservation.venceEn, permiteTotal: true });
     state.reservations.push(reservation);
     if (u) avisar(state, u.id, 'Falta pagar la seña', `${room.name} · ${fmtFechaCorta(date)} · ${start}–${end}. Tenés ${regs.minutosPago} min para pagarla`, 'info', { reservaId: reservation.id, roomId: room.id });
     persist(state);
@@ -2252,7 +2289,10 @@ async function handleApi(req, res, url, parts) {
     if (MODO_PAGOS !== 'simulado') return sendJson(res, 404, { error: 'Endpoint no encontrado' });
     const r = state.reservations.find(x => x.id === body.reservaId);
     if (!r || !r.pago) return sendJson(res, 404, { error: 'Reserva no encontrada' });
-    await procesarPago(state, 'sim-' + r.id, { external_reference: r.id, transaction_amount: r.sena, status: body.resultado === 'rechazado' ? 'rejected' : 'approved' });
+    const modo = body.modo === 'total' ? 'total' : 'sena';
+    const monto = modo === 'total' ? r.total : r.sena;
+    const ref = modo === 'total' ? `${r.id}:total` : r.id;
+    await procesarPago(state, 'sim-' + r.id, { external_reference: ref, transaction_amount: monto, status: body.resultado === 'rechazado' ? 'rejected' : 'approved' });
     persist(state);
     return sendJson(res, 200, { state: publicState(state), reservation: r });
   }
@@ -2268,14 +2308,15 @@ async function handleApi(req, res, url, parts) {
     if (!esMia) return sendJson(res, 403, { error: 'Esa reserva no es tuya' });
     if (r.estado !== 'pendiente_pago') return sendJson(res, 409, { error: 'Esa reserva no está pendiente de pago' });
     if (r.venceEn && r.venceEn < Date.now()) return sendJson(res, 409, { error: 'Se venció el tiempo para pagar la seña. La reserva ya no está tomada.' });
-    const info = { sena: r.sena, total: r.total, saldo: r.saldo, venceEn: r.venceEn };
+    const info = { sena: r.sena, total: r.total, saldo: r.saldo, venceEn: r.venceEn, permiteTotal: true };
     if (MODO_PAGOS === 'simulado') return sendJson(res, 200, Object.assign({ simulado: true }, info));
     const room = state.rooms.find(x => x.id === r.roomId);
+    const modo = body.modo === 'total' ? 'total' : 'sena';
     try {
-      const pref = await crearPreferencia(r, room);
-      r.pago.preferenciaId = pref.id;
+      const pref = await crearPreferencia(r, room, modo);
+      if (modo === 'total') r.pago.preferenciaTotalId = pref.id; else r.pago.preferenciaId = pref.id;
       persist(state);
-      return sendJson(res, 200, Object.assign({ url: pref.url }, info));
+      return sendJson(res, 200, Object.assign({ url: pref.url, modo }, info));
     } catch (e) {
       console.error('[pagos] reintento:', e.message);
       return sendJson(res, 502, { error: 'No pudimos iniciar el pago. Probá de nuevo en unos minutos.' });
@@ -2557,6 +2598,7 @@ async function handleApi(req, res, url, parts) {
         misSalas: u.rol === 'ROOM_ADMIN' ? state.rooms.filter(r => r.ownerId === u.id) : [],
         suscripcion: getSuscripcionUsuario(state, u.id),
         planesDisponibles: PLANES_CONFIG,
+        pagos: resumenPagos(state, room.id),
         resumen: {
           hoy: reservas.filter(r => r.date === hoy && activas(r)).length,
           proximas: futuras.length,
